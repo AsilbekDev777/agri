@@ -1,0 +1,72 @@
+version: "3.8"
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: agri-postgres
+    environment:
+      POSTGRES_DB: ${DB_NAME:-agri}
+      POSTGRES_USER: ${DB_USERNAME:-agri}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-agri}
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-agri} -d ${DB_NAME:-agri}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: agri-keycloak
+    command: ["start-dev", "--http-port=8080"]
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+    ports:
+      - "${KEYCLOAK_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: agri-application
+    depends_on:
+      db:
+        condition: service_healthy
+      keycloak:
+        condition: service_started
+    environment:
+      # app port
+      SERVER_PORT: 8081
+
+      # DB (MUHIM: container ichida host=db bo'ladi)
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-agri}
+      DB_USERNAME: ${DB_USERNAME:-agri}
+      DB_PASSWORD: ${DB_PASSWORD:-agri}
+
+      # Keycloak issuer (container ichida host=keycloak bo'ladi)
+      KEYCLOAK_ISSUER_URI: http://keycloak:8080/realms/agri
+
+      # OTEL hozircha OFF (sizda 404 spam bo‘lyapti)
+      OTEL_TRACES_EXPORTER: none
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+    ports:
+      - "${SERVER_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health | grep -q 'UP'"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  postgres_data:
